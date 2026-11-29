@@ -16,6 +16,8 @@ Laboratorio 5: [![Abrir en Colab](https://colab.research.google.com/assets/colab
 
 Laboratorio 6 y Hito 2: [![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/udd-ia-generativa-2026/curso-ia/blob/lab06/notebooks/lab06.ipynb)
 
+Laboratorio 7 y Sistema integrador: [![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/udd-ia-generativa-2026/curso-ia/blob/lab07/notebooks/lab07.ipynb)
+
 Hito 1, línea base (apoyo opcional): [![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/udd-ia-generativa-2026/curso-ia/blob/hito1/notebooks/hito1.ipynb)
 
 La primera celda de cada notebook instala el paquete:
@@ -85,6 +87,12 @@ Comprobaciones: `uv run pytest`; `uv run python scripts/check_lab05.py` ejecuta 
 El notebook `notebooks/lab06.ipynb` recorre el contrato con el ejemplo de Pacífico Sur, escribe `src/app.py` desde una plantilla que ya cumple el contrato, corre `tests/test_contract.py` en modo simulado, corre un caso adversarial por integrante y guarda `trace.jsonl`, `adversarial.csv` y `experiment.json` en `labs/lab06-service/`, con un ZIP para la entrega del Hito 2. Las plantillas `app.py` y `test_contract.py` también están en `src/curso_ia/data/lab06/`. El modelo es `curso:course-chat` en clase y `google:gemini-3.5-flash-lite` fuera de ella. El notebook se regenera con `scripts/build_lab06_notebook.py`.
 
 Comprobaciones: `uv run pytest`; `uv run python scripts/check_lab06.py` ejecuta el notebook completo en modo simulado.
+
+## Laboratorio 7 · Evaluar el sistema (Sistema integrador)
+
+El notebook `notebooks/lab07.ipynb` mide el servicio de cada equipo con su conjunto del Hito 1 y sus casos adversariales del Hito 2, todos por `POST /agent/run`, y lo compara con su línea base. Arma un `Dataset` de Pydantic Evals con evaluadores deterministas (abstención, fuente citada, campos y control adversarial esperado), contrasta un `LLMJudge` con esas métricas sin que entre a la nota, aplica una puerta con los umbrales del Hito 1, agrupa los errores por categoría con sus trazas y mide un cambio antes y después en calidad, costo y latencia. Con `USE_EXAMPLE = True` recorre el gimnasio de la plantilla; con `False`, el ZIP del repositorio del equipo. Guarda en `labs/lab07-eval/` las salidas de las dos versiones (`outputs-v1.jsonl` y `outputs-v2.jsonl`), sus informes por caso, las métricas, `app-v2.py` y `experiment.json`, y recalcula las cifras desde esos archivos sin llamar a ningún modelo. `curso_ia.evaluation` aporta la lectura del repositorio y de los casos, las métricas del Hito 1 y el guardado. Necesita el extra `lab07`. Publicado en la etiqueta `lab07`. El notebook se regenera con `scripts/build_lab07_notebook.py`.
+
+Comprobaciones: `uv run pytest`; `uv run python scripts/check_lab07.py` ejecuta el notebook completo en modo simulado, y con `--model`, `--judge` y `--repo` lo ejecuta con modelos reales sobre el repositorio de un equipo.
 
 ## Hito 1 · Línea base, apoyo opcional
 
