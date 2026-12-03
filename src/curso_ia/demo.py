@@ -10,17 +10,27 @@ docente del 27/11/2026. Fuera de Colab imprime la dirección local. Volver a lla
 `serve` (por ejemplo, después de cambiar `src/app.py`) detiene el servidor anterior. Si el puerto está ocupado
 por otro programa, se usa el siguiente libre.
 
+Las fichas del corpus que aparecen en la salida (por ejemplo, en las citas) se pueden abrir en la página: `add_ui`
+agrega `GET /ui/sources`, con los identificadores que encuentra en `corpus/` (archivos `.md` y `.txt` por su nombre,
+y fragmentos de archivos `.jsonl` por `chunk_id`, `source`, `doc_id` o `id`), y `GET /ui/sources/{id}` con su texto.
+Pedido docente del 03/12/2026. Ninguna de las dos rutas es parte del contrato.
+
 Mientras el servidor corre, el servicio vive en su hilo: no lo llamen al mismo tiempo desde el notebook con
 `service_client` sobre la misma aplicación.
 """
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from importlib.resources import files
+from pathlib import Path
 
 UI_PATH = "/ui"
+SOURCES_PATH = "/ui/sources"
+SOURCE_TEXT_LIMIT = 20_000  # caracteres por ficha que muestra la página
+_ID_FIELDS = ("chunk_id", "source", "doc_id", "id")
 DEFAULT_PORT = 8000
 _servers: dict[int, tuple] = {}  # puerto → (servidor de uvicorn, hilo)
 
@@ -30,14 +40,60 @@ def ui_page() -> str:
     return files("curso_ia").joinpath("data", "ui", "index.html").read_text(encoding="utf-8")
 
 
-def add_ui(app):
-    """Agregar `GET /ui` (y `GET /` hacia `/ui`, si no existe) a la aplicación del equipo. Devuelve la aplicación."""
+def corpus_sources(corpus: str | Path = "corpus") -> dict[str, str]:
+    """Identificador → texto de cada ficha de `corpus` (relativo a la carpeta actual), para mostrar las citas.
+
+    Los `.md` y `.txt` se identifican por su nombre sin extensión (`corpus/LEY-ART20.md` → `LEY-ART20`); en los
+    `.jsonl`, cada registro con `text` se identifica por sus campos `chunk_id`, `source`, `doc_id` o `id`, y los
+    fragmentos de una misma fuente se juntan. Si no hay carpeta `corpus`, devuelve un diccionario vacío.
+    """
+    folder = Path(corpus)
+    if not folder.is_dir():
+        return {}
+    texts: dict[str, list[str]] = {}
+    for path in sorted(folder.rglob("*")):
+        if not path.is_file():
+            continue
+        suffix = path.suffix.lower()
+        if suffix in (".md", ".txt") and path.stem.lower() != "readme":
+            texts.setdefault(path.stem, []).append(path.read_text(encoding="utf-8", errors="replace"))
+        elif suffix == ".jsonl":
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                try:
+                    record = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(record, dict) or not isinstance(record.get("text"), str):
+                    continue
+                for key in {str(record[field]) for field in _ID_FIELDS if record.get(field) not in (None, "")}:
+                    texts.setdefault(key, []).append(record["text"])
+    return {key: "\n\n".join(parts)[:SOURCE_TEXT_LIMIT] for key, parts in texts.items()}
+
+
+def add_ui(app, corpus: str | Path = "corpus"):
+    """Agregar `GET /ui` (y `GET /` hacia `/ui`, si no existe) a la aplicación del equipo. Devuelve la aplicación.
+
+    También agrega `GET /ui/sources` y `GET /ui/sources/{id}`, que leen `corpus` en cada consulta.
+    """
+    from fastapi import HTTPException
     from fastapi.responses import HTMLResponse, RedirectResponse
 
     paths = {getattr(route, "path", None) for route in app.routes}
     if UI_PATH not in paths:
         page = ui_page()
         app.add_api_route(UI_PATH, lambda: HTMLResponse(page), methods=["GET"], include_in_schema=False)
+    if SOURCES_PATH not in paths:
+        def list_sources() -> list[str]:
+            return sorted(corpus_sources(corpus))
+
+        def read_source(source_id: str) -> dict:
+            text = corpus_sources(corpus).get(source_id)  # solo identificadores encontrados: nunca se arma una ruta
+            if text is None:
+                raise HTTPException(404, f"No hay una ficha {source_id} en {corpus}/.")
+            return {"id": source_id, "text": text}
+
+        app.add_api_route(SOURCES_PATH, list_sources, methods=["GET"], include_in_schema=False)
+        app.add_api_route(SOURCES_PATH + "/{source_id:path}", read_source, methods=["GET"], include_in_schema=False)
     if "/" not in paths:
         app.add_api_route("/", lambda: RedirectResponse(UI_PATH), methods=["GET"], include_in_schema=False)
     return app

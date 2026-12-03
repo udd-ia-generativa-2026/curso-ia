@@ -41,6 +41,8 @@
   .fields .k { color: var(--muted); font-size: 13px; padding-top: 1px; }
   .fields .v { white-space: pre-wrap; word-break: break-word; }
   .fields ul { margin: 0; padding-left: 18px; }
+  .fields a.src { color: var(--teal); cursor: pointer; text-decoration: underline dotted; }
+  pre.source-text { white-space: pre-wrap; margin: 4px 0 6px; font-size: 13px; }
   .steps { margin: 10px 0 0; padding: 8px 10px; border-left: 3px solid var(--line); font-size: 13px; color: var(--muted); }
   .steps div { margin: 2px 0; word-break: break-word; }
   .steps .s-denied { color: var(--clay); } .steps .s-approval { color: var(--warn); } .steps .s-retry { color: var(--err); }
@@ -95,7 +97,7 @@
 // Interfaz común del curso: usa solo el contrato (/schema, /health, /agent/run, /trace/{id}).
 // Todo lo que viene del servicio se muestra con textContent, nunca como HTML.
 const $ = (id) => document.getElementById(id);
-const state = { last: null, busy: false, shownSteps: {} };
+const state = { last: null, busy: false, shownSteps: {}, sources: new Set() };
 
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
@@ -152,7 +154,36 @@ async function loadService() {
   } catch (error) {
     $("meta").textContent = "No se pudo leer el servicio: " + error.message;
   }
+  try { state.sources = new Set(await api("GET", "/ui/sources")); } catch (error) { state.sources = new Set(); }
   updateComposer();
+}
+
+// Fichas del corpus: un texto de la salida que es (o empieza con) el identificador de una ficha se puede abrir.
+function sourceId(text) {
+  if (state.sources.has(text)) return text;
+  if (text.length > 80) return null;  // una respuesta larga no se convierte en enlace
+  const match = /^[\w.\-]+/.exec(text);
+  return match && state.sources.has(match[0]) ? match[0] : null;
+}
+
+function sourceLink(text, id) {
+  const wrap = el("span");
+  const box = el("pre", { class: "raw source-text", hidden: "" });
+  const link = el("a", { class: "src", title: "Ver la ficha del corpus", text, onclick: async () => {
+    if (!box.hidden) { box.hidden = true; return; }
+    if (!box.textContent) {
+      try { box.textContent = (await api("GET", "/ui/sources/" + encodeURIComponent(id))).text; }
+      catch (error) { box.textContent = "No se pudo leer la ficha: " + error.message; }
+    }
+    box.hidden = false;
+  } });
+  wrap.append(link, box);
+  return wrap;
+}
+
+function textValue(text) {
+  const id = sourceId(text);
+  return id ? sourceLink(text, id) : el("span", { text });
 }
 
 function updateComposer() {
@@ -186,11 +217,11 @@ function renderValue(value) {
     const list = el("ul");
     for (const item of value) list.append(el("li", {}, typeof item === "object" && item !== null
       ? el("span", { text: Object.entries(item).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join(" · ") })
-      : el("span", { text: String(item) })));
+      : textValue(String(item))));
     return list;
   }
   if (typeof value === "object") return el("span", { text: JSON.stringify(value, null, 1) });
-  return el("span", { text: String(value) });
+  return typeof value === "string" ? textValue(value) : el("span", { text: String(value) });
 }
 
 function renderOutput(body) {

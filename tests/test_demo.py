@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from curso_ia import load_config
-from curso_ia.demo import UI_PATH, add_ui, serve, stop, ui_page
+from curso_ia.demo import SOURCES_PATH, UI_PATH, add_ui, corpus_sources, serve, stop, ui_page
 from curso_ia.service import create_app, service_client
 from curso_ia.service_example import pacifico_sur
 
@@ -62,3 +62,35 @@ def test_serve_answers_over_http_and_restarts_on_the_same_port(app, tmp_path, ca
     assert not stop(port)
     with pytest.raises(httpx.ConnectError):
         httpx.get(f"http://127.0.0.1:{port}/health")
+
+
+def test_corpus_sources_reads_files_by_name_and_jsonl_by_id(tmp_path):
+    corpus = tmp_path / "corpus"
+    (corpus / "textos").mkdir(parents=True)
+    (corpus / "LEY-ART20.md").write_text("Artículo 20: reparación, reposición o devolución.", encoding="utf-8")
+    (corpus / "README.md").write_text("No es una ficha.", encoding="utf-8")
+    (corpus / "textos" / "admision.txt").write_text("Requisitos de admisión.", encoding="utf-8")
+    (corpus / "chunks.jsonl").write_text(
+        '{"chunk_id": "c-1", "source": "aranceles", "text": "Primera parte."}\n'
+        'no es JSON\n'
+        '{"chunk_id": "c-2", "source": "aranceles", "text": "Segunda parte."}\n', encoding="utf-8")
+    sources = corpus_sources(corpus)
+    assert sources["LEY-ART20"].startswith("Artículo 20")
+    assert sources["admision"] == "Requisitos de admisión."
+    assert sources["c-2"] == "Segunda parte."
+    assert sources["aranceles"] == "Primera parte.\n\nSegunda parte."
+    assert "README" not in sources
+    assert corpus_sources(tmp_path / "no-existe") == {}
+
+
+async def test_sources_routes_show_corpus_text_outside_the_contract(app, tmp_path, monkeypatch):
+    (tmp_path / "corpus").mkdir()
+    (tmp_path / "corpus" / "LEY-ART21.md").write_text("Seis meses desde la recepción.", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)  # en Colab, la carpeta del notebook
+    add_ui(app)
+    async with service_client(app) as client:
+        assert (await client.get(SOURCES_PATH)).json() == ["LEY-ART21"]
+        assert (await client.get(SOURCES_PATH + "/LEY-ART21")).json()["text"] == "Seis meses desde la recepción."
+        assert (await client.get(SOURCES_PATH + "/../pyproject")).status_code == 404
+        assert (await client.get(SOURCES_PATH + "/NO-EXISTE")).status_code == 404
+        assert not any(path.startswith(SOURCES_PATH) for path in (await client.get("/openapi.json")).json()["paths"])
