@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from curso_ia import load_config
-from curso_ia.demo import SOURCES_PATH, UI_PATH, add_ui, corpus_sources, serve, stop, ui_page
+from curso_ia.demo import SCOPES_PATH, SOURCES_PATH, UI_PATH, add_ui, corpus_sources, scope_data, serve, stop, ui_page
 from curso_ia.service import create_app, service_client
 from curso_ia.service_example import pacifico_sur
 
@@ -94,3 +94,41 @@ async def test_sources_routes_show_corpus_text_outside_the_contract(app, tmp_pat
         assert (await client.get(SOURCES_PATH + "/../pyproject")).status_code == 404
         assert (await client.get(SOURCES_PATH + "/NO-EXISTE")).status_code == 404
         assert not any(path.startswith(SOURCES_PATH) for path in (await client.get("/openapi.json")).json()["paths"])
+
+
+def test_scope_data_groups_module_records_by_scope(tmp_path):
+    import sys
+    import types
+    from dataclasses import dataclass
+
+    module = types.ModuleType("fake_team_app")
+    module.SCOPES = ["TIENDA_A", "TIENDA_B"]
+    module.ORDERS = [{"order_id": "PED-1", "scope": "TIENDA_A", "claim": "x" * 300},
+                     {"order_id": "PED-2", "scope": "TIENDA_B", "claim": "no enciende"}]
+    module.DOCUMENT_SCOPES = {"comun.md": None, "solo-b.md": "TIENDA_B"}
+    module._PRIVATE = [{"scope": "TIENDA_A"}]
+
+    @dataclass
+    class ScopedData:
+        scope: str
+
+    ScopedData.__module__ = module.__name__
+    sys.modules[module.__name__] = module
+    try:
+        project = types.SimpleNamespace(scopes=module.SCOPES, deps=ScopedData)
+        data = scope_data(project)
+    finally:
+        del sys.modules[module.__name__]
+    assert [r["order_id"] for r in data["TIENDA_A"]["ORDERS"]] == ["PED-1"]
+    assert len(data["TIENDA_A"]["ORDERS"][0]["claim"]) == 120  # recortado para la barra lateral
+    assert data["TIENDA_B"]["DOCUMENT_SCOPES"] == [{"id": "solo-b.md"}]
+    assert data["TIENDA_A"]["DOCUMENT_SCOPES (comunes)"] == [{"id": "comun.md"}]
+    assert "_PRIVATE" not in data["TIENDA_A"]
+
+
+async def test_scopes_route_is_outside_the_contract(app):
+    add_ui(app)
+    async with service_client(app) as client:
+        data = (await client.get(SCOPES_PATH)).json()
+        assert set(data) == set((await client.get("/schema")).json()["scopes"])
+        assert SCOPES_PATH not in (await client.get("/openapi.json")).json()["paths"]

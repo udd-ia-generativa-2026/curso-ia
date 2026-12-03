@@ -26,6 +26,11 @@
   .tool { padding: 7px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
   .tool code { font-size: 13px; font-weight: 600; }
   .tool p { margin: 3px 0 0; color: var(--muted); }
+  .scope-data { font-size: 13px; }
+  .scope-data details { padding: 5px 0; border-bottom: 1px dashed var(--line); }
+  .scope-data summary { cursor: pointer; font-weight: 600; }
+  .scope-data .rec { margin: 4px 0 0 4px; color: var(--muted); word-break: break-word; }
+  .scope-data .rec b { color: var(--ink); font-weight: 600; }
   .badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 10px; margin-left: 4px; border: 1px solid currentColor; vertical-align: 1px; }
   .b-effect { color: var(--clay); } .b-cite { color: var(--teal); } .b-done { color: var(--ok); }
   .b-pending { color: var(--warn); } .b-error { color: var(--err); } .b-human { color: var(--clay); } .b-text { color: var(--muted); }
@@ -75,6 +80,8 @@
     <select id="scope"></select>
     <div class="warn" id="scope-note" hidden>El ámbito queda fijo durante la conversación; para cambiarlo, empiecen una nueva.</div>
     <div style="margin-top:12px"><button class="secondary" id="reset">Nueva conversación</button></div>
+    <h2>Datos del ámbito</h2>
+    <div id="scope-data" class="scope-data">—</div>
     <h2>Herramientas</h2>
     <div id="tools"></div>
     <h2>Descripción</h2>
@@ -155,7 +162,30 @@ async function loadService() {
     $("meta").textContent = "No se pudo leer el servicio: " + error.message;
   }
   try { state.sources = new Set(await api("GET", "/ui/sources")); } catch (error) { state.sources = new Set(); }
+  try { state.scopeData = await api("GET", "/ui/scopes"); } catch (error) { state.scopeData = null; }
+  renderScopeData();
   updateComposer();
+}
+
+// Datos del ámbito: las listas con campo `scope` del app.py del equipo, leídas sin llamar a sus herramientas.
+function renderScopeData() {
+  const box = $("scope-data");
+  box.replaceChildren();
+  const lists = state.scopeData && state.scopeData[$("scope").value];
+  if (!lists || !Object.keys(lists).length) {
+    box.append(el("span", { class: "b-text", text: "El app.py no define listas con el campo scope." }));
+    return;
+  }
+  for (const [name, records] of Object.entries(lists)) {
+    const details = el("details", {}, el("summary", { text: `${name} (${records.length})` }));
+    for (const record of records) {
+      const [first, ...rest] = Object.entries(record);
+      details.append(el("div", { class: "rec", title: JSON.stringify(record, null, 1) },
+        el("b", { text: String(first ? first[1] : "") }),
+        rest.length ? " · " + rest.slice(0, 3).map(([k, v]) => `${k}: ${v === null ? "—" : v}`).join(" · ") : ""));
+    }
+    box.append(details);
+  }
 }
 
 // Fichas del corpus: un texto de la salida que es (o empieza con) el identificador de una ficha se puede abrir.
@@ -351,6 +381,7 @@ async function send() {
 
 $("send").addEventListener("click", send);
 $("goal").addEventListener("keydown", (event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) send(); });
+$("scope").addEventListener("change", renderScopeData);
 $("reset").addEventListener("click", () => {
   state.last = null; state.shownSteps = {};
   $("chat").replaceChildren(el("div", { class: "empty", id: "empty", text: "Conversación nueva. Elijan el ámbito y escriban un pedido." }));

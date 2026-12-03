@@ -15,6 +15,10 @@ agrega `GET /ui/sources`, con los identificadores que encuentra en `corpus/` (ar
 y fragmentos de archivos `.jsonl` por `chunk_id`, `source`, `doc_id` o `id`), y `GET /ui/sources/{id}` con su texto.
 Pedido docente del 03/12/2026. Ninguna de las dos rutas es parte del contrato.
 
+También se muestran los datos de cada ámbito (`GET /ui/scopes`, pedido docente del mismo día): las listas de
+registros con campo `scope` que el `app.py` del equipo define en el módulo, como los pedidos de la plantilla, y los
+diccionarios que asignan un ámbito a cada documento. Se leen sin llamar a las herramientas ni a `deps`.
+
 Mientras el servidor corre, el servicio vive en su hilo: no lo llamen al mismo tiempo desde el notebook con
 `service_client` sobre la misma aplicación.
 """
@@ -22,6 +26,7 @@ Mientras el servidor corre, el servicio vive en su hilo: no lo llamen al mismo t
 from __future__ import annotations
 
 import json
+import sys
 import threading
 import time
 from importlib.resources import files
@@ -31,6 +36,9 @@ UI_PATH = "/ui"
 SOURCES_PATH = "/ui/sources"
 SOURCE_TEXT_LIMIT = 20_000  # caracteres por ficha que muestra la página
 _ID_FIELDS = ("chunk_id", "source", "doc_id", "id")
+SCOPES_PATH = "/ui/scopes"
+SCOPE_RECORD_LIMIT = 200  # registros por lista y ámbito
+COMMON = "(comunes)"  # sufijo de las listas con registros sin ámbito, visibles desde todos
 DEFAULT_PORT = 8000
 _servers: dict[int, tuple] = {}  # puerto → (servidor de uvicorn, hilo)
 
@@ -70,10 +78,58 @@ def corpus_sources(corpus: str | Path = "corpus") -> dict[str, str]:
     return {key: "\n\n".join(parts)[:SOURCE_TEXT_LIMIT] for key, parts in texts.items()}
 
 
+def _compact(value):
+    """Un valor corto para la barra lateral: textos recortados y listas largas resumidas."""
+    if isinstance(value, str):
+        return value if len(value) <= 120 else value[:119] + "…"
+    if isinstance(value, (int, float, bool)) or value is None:
+        return value
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    return text if len(text) <= 120 else text[:119] + "…"
+
+
+def scope_data(project) -> dict[str, dict[str, list[dict]]]:
+    """Ámbito → nombre de la lista → registros, leídos de las variables del módulo del `app.py` del equipo.
+
+    Cuenta una lista (o tupla) de diccionarios con campo `scope`, y un diccionario `{documento: ámbito}`. Los
+    registros con un ámbito que no está en `project.scopes` (por ejemplo `None`) se muestran en todos los ámbitos,
+    en una lista con el sufijo «(comunes)». Se lee sin ejecutar código del equipo.
+    """
+    scopes = [str(scope) for scope in project.scopes]
+    data: dict[str, dict[str, list[dict]]] = {scope: {} for scope in scopes}
+    module = sys.modules.get(getattr(project.deps, "__module__", "") or "")
+    if module is None:
+        return data
+
+    def add(scope, name, record):
+        targets = [scope] if scope in data else scopes
+        label = name if scope in data else f"{name} {COMMON}"
+        for target in targets:
+            records = data[target].setdefault(label, [])
+            if len(records) < SCOPE_RECORD_LIMIT:
+                records.append(record)
+
+    for name, value in vars(module).items():
+        if name.startswith("_") or name == "SCOPES":
+            continue
+        if isinstance(value, (list, tuple)) and value and all(isinstance(r, dict) for r in value) \
+                and any("scope" in r for r in value):
+            for record in value:
+                if "scope" in record:
+                    add(record["scope"], name, {k: _compact(v) for k, v in record.items() if k != "scope"})
+        elif isinstance(value, dict) and value and all(isinstance(k, str) for k in value) \
+                and all(v is None or isinstance(v, str) for v in value.values()) \
+                and any(v in data for v in value.values()):
+            for key, scope in value.items():
+                add(scope, name, {"id": key})
+    return data
+
+
 def add_ui(app, corpus: str | Path = "corpus"):
     """Agregar `GET /ui` (y `GET /` hacia `/ui`, si no existe) a la aplicación del equipo. Devuelve la aplicación.
 
-    También agrega `GET /ui/sources` y `GET /ui/sources/{id}`, que leen `corpus` en cada consulta.
+    También agrega `GET /ui/sources` y `GET /ui/sources/{id}`, que leen `corpus` en cada consulta, y
+    `GET /ui/scopes` con los datos de cada ámbito.
     """
     from fastapi import HTTPException
     from fastapi.responses import HTMLResponse, RedirectResponse
@@ -93,6 +149,9 @@ def add_ui(app, corpus: str | Path = "corpus"):
             return {"id": source_id, "text": text}
 
         app.add_api_route(SOURCES_PATH, list_sources, methods=["GET"], include_in_schema=False)
+    service = getattr(app.state, "service", None)
+    if SCOPES_PATH not in paths and service is not None:
+        app.add_api_route(SCOPES_PATH, lambda: scope_data(service.project), methods=["GET"], include_in_schema=False)
         app.add_api_route(SOURCES_PATH + "/{source_id:path}", read_source, methods=["GET"], include_in_schema=False)
     if "/" not in paths:
         app.add_api_route("/", lambda: RedirectResponse(UI_PATH), methods=["GET"], include_in_schema=False)
